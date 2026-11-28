@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja" data-woff-id="-8ya_-JzV3OsP00jgQu7fA" data-exec="https://script.google.com/macros/s/AKfycbwzifzmDCSpz13Dn4DqPRhFOX60RrS3zIRA8NxX-y0fOD4IXz5fU0C7xp-SCpGNLr72Tg/exec">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://static.worksmobile.net 'sha256-Prs2cAdWQaYcxY3IVQTxMUGljd1HMYSDEtf46ZCw5kw='; script-src-elem https://static.worksmobile.net 'unsafe-inline'; script-src-attr 'none'; connect-src https://woff.worksmobile.com https://auth.worksmobile.com https://dev.worksmobile.com; form-action https://script.google.com https://script.googleusercontent.com; base-uri 'none'; style-src 'unsafe-inline'">
+<title>六伸DX 14 入口</title>
+<style>
+body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #16232b; background: #eef1f0; }
+main { max-width: 32rem; margin: 0 auto; padding: 32px 16px; }
+h1 { font-size: 1.2rem; margin: 0 0 8px; }
+#status { color: #55666e; }
+#status.error { color: #a3271f; font-weight: 600; }
+</style>
+<script defer src="https://static.worksmobile.net/static/wm/woff/edge/3.7.4/sdk.js"></script>
+</head>
+<body>
+<main>
+<h1>六伸DX 14・統合実証</h1>
+<p id="status" role="status">LINE WORKSで本人を確認しています…</p>
+<noscript>LINE WORKSのリンクから開いてください。</noscript>
+</main>
+<script>
+'use strict';
+// 14番の入口（12番で実機検証した方式）。起動署名とLINE WORKSのトークンを、14番のGAS（1つ）へHTTPSのフォームPOSTで渡す。
+// 端末（スマホのLINE WORKSアプリの中か、PCか）と、開きたい画面（mode・tab・date）も一緒に渡す。値は画面にも記録にも出さない。
+(() => {
+  const config = document.documentElement.dataset;
+  const status = document.getElementById('status');
+  const first = new URLSearchParams(location.search);
+  const GAS = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+  const launch = {};
+  ['timestamp', 'nonce', 'signature'].forEach(key => {
+    const values = first.getAll(key);
+    if (values.length === 1 && values[0]) launch[key] = values[0];
+  });
+  const sources = query => [query].concat(query.getAll('woff.state').filter(state => /^\/?\?/.test(state))
+    .map(state => new URLSearchParams(state.replace(/^\//, '').split('#')[0])));
+  const pick = (queries, key) => {
+    const values = queries.flatMap(query => query.getAll(key));
+    if (!values.length) return undefined;
+    return values.every(value => value === values[0]) ? values[0] : null;
+  };
+  const fail = stage => {
+    status.textContent = '本人確認を続けられませんでした。LINE WORKSのリンクから開き直してください。（' + stage + '）';
+    status.className = 'error';
+  };
+  // PC（アプリの外）は、LINE WORKSのログインを挟む。起動署名と開きたい画面は、往復の間このタブにだけ預ける。
+  const SCOPE = 'openid profile email';
+  const KEEP = 'dx14-launch:' + config.woffId;
+  const resuming = first.getAll('dx14login').length === 1 && first.get('dx14login') === 'resume';
+  const callback = location.origin + location.pathname + '?dx14login=resume';
+  const store = {
+    take() { try { const v = JSON.parse(sessionStorage.getItem(KEEP) || 'null'); sessionStorage.removeItem(KEEP); return v; } catch (_) { return null; } },
+    keep(value) { try { sessionStorage.setItem(KEEP, JSON.stringify(value)); return true; } catch (_) { return false; } },
+  };
+  const send = (fields, label) => {
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = config.exec;
+    form.hidden = true;
+    Object.keys(fields).forEach(name => {
+      if (fields[name] === undefined || fields[name] === null) return;
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = fields[name];
+      form.append(input);
+    });
+    document.body.append(form);
+    status.textContent = label;
+    form.submit();
+    const started = Date.now();
+    const timer = setInterval(() => {
+      const seconds = Math.round((Date.now() - started) / 1000);
+      status.textContent = label.replace(/…$/, '') + '…（' + seconds + '秒）' + (seconds >= 15 ? '　通信に時間がかかっています。このままお待ちください。' : '');
+      if (seconds >= 60) clearInterval(timer);
+    }, 1000);
+  };
+  const tokens = sdk => {
+    const idToken = sdk.getIDToken();
+    const accessToken = sdk.getAccessToken();
+    if (typeof idToken !== 'string' || !idToken || idToken.length > 8192 || typeof accessToken !== 'string' || !accessToken || accessToken.length > 4096) throw Error();
+    return {idToken, accessToken};
+  };
+  const view = queries => {
+    const mode = pick(queries, 'mode');
+    const app = pick(queries, 'app');
+    const tab = pick(queries, 'tab');
+    const date = pick(queries, 'date');
+    return {mode: mode === 'office' || app === 'office' ? 'office' : mode === 'driver' ? 'driver' : '',
+      tab: /^[a-z]{2,12}$/.test(tab || '') ? tab : '', date: /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : ''};
+  };
+
+  window.addEventListener('load', async () => {
+    let stage = 'DX14-ENTRY-SETUP';
+    let timer;
+    try {
+      if (!/^[\w-]{8,80}$/.test(config.woffId) || !GAS.test(config.exec)) throw Error();
+      const saved = resuming ? store.take() : null;
+      stage = resuming ? 'DX14-ENTRY-RESUME' : 'DX14-ENTRY-LAUNCH';
+      if (resuming) {
+        if (!saved || ['timestamp', 'nonce', 'signature'].some(key => typeof saved[key] !== 'string' || !saved[key])) throw Error();
+        ['timestamp', 'nonce', 'signature'].forEach(key => { launch[key] = saved[key]; });
+      }
+      if (Object.keys(launch).length !== 3) throw Error();
+      stage = 'DX14-ENTRY-SDK';
+      const sdk = window.woff;
+      if (!sdk) throw Error();
+      const settings = resuming ? {woffId: config.woffId, scope: SCOPE, redirectUri: callback} : {woffId: config.woffId};
+      await Promise.race([sdk.init(settings), new Promise((_, reject) => { timer = setTimeout(reject, 12000); })]);
+      const inClient = sdk.isInClient();
+      const wanted = resuming ? saved.view || {} : view(sources(first).concat(sources(new URLSearchParams(location.search))));
+      if (!inClient && !resuming && !sdk.isLoggedIn()) {
+        stage = 'DX14-ENTRY-LOGIN';
+        if (!store.keep(Object.assign({}, launch, {view: wanted}))) throw Error();
+        status.textContent = 'LINE WORKSのログイン画面を開いています…';
+        sdk.login({scope: SCOPE, redirectUri: callback});
+        return;
+      }
+      stage = 'DX14-ENTRY-TOKEN';
+      if (resuming && (inClient || !sdk.isLoggedIn())) throw Error();
+      const fields = Object.assign({}, launch, tokens(sdk), {device: inClient ? 'mobile' : 'pc', mode: wanted.mode || undefined,
+        tab: wanted.tab || undefined, date: wanted.date || undefined});
+      stage = 'DX14-ENTRY-SEND';
+      send(fields, inClient ? '画面を開いています…' : '事務所の画面を開いています…');
+    } catch (_) {
+      fail(stage);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+})();
+</script>
+</body>
+</html>
